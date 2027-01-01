@@ -21,7 +21,7 @@
       <a href="#top">
         <span class="logo-re">k</span><span class="logo-select">select</span><span class="logo-js">.js</span>
       </a>
-      <div class="sidebar-version">v1.13.0 — MIT License</div>
+      <div class="sidebar-version">v1.14.0 — MIT License</div>
     </div>
 
     <div class="nav-section-label">Getting started</div>
@@ -41,6 +41,8 @@
     <a class="nav-link" href="#disabled-states">Disabled states</a>
     <a class="nav-link" href="#dynamic-options">Dynamic options</a>
     <a class="nav-link" href="#remote-search">Remote search</a>
+    <a class="nav-link" href="#keyboard-search">Search from the keyboard</a>
+    <a class="nav-link" href="#own-search">Your own search</a>
     <a class="nav-link" href="#creating">Creating options</a>
     <a class="nav-link" href="#dropdown-width">List width</a>
     <a class="nav-link" href="#mount">Mounting (Shadow DOM)</a>
@@ -55,6 +57,7 @@
     <a class="nav-link nav-link-sub" href="#api-open-close">open() / close()</a>
     <a class="nav-link nav-link-sub" href="#api-enable-disable">enable() / disable()</a>
     <a class="nav-link nav-link-sub" href="#api-refresh">refresh()</a>
+    <a class="nav-link nav-link-sub" href="#api-setLoading">setLoading()</a>
     <a class="nav-link nav-link-sub" href="#api-destroy">destroy()</a>
     <a class="nav-link nav-link-sub" href="#api-destroyAll">Kselect.destroyAll()</a>
     <a class="nav-link nav-link-sub" href="#api-defaults">Kselect.defaults</a>
@@ -651,6 +654,95 @@ ks.<span class="t-fn">refresh</span>(); <span class="t-cm">// rebuild from new D
       </section>
 
 
+      <!-- ── Search from the keyboard ───────────────────────────────────────── -->
+      <section class="doc-section" id="keyboard-search">
+        <h2>Search from the keyboard</h2>
+        <p>Two options, both off by default, make a list that searches work without the mouse: typing on the closed box searches, and Enter takes the first match.</p>
+
+        <div class="code-block">
+          <div class="code-block-header"><span class="code-lang">js</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+          <pre>Kselect.<span class="t-fn">init</span>(<span class="t-str">'#assignee'</span>, {
+  <span class="t-key">load</span>:                searchPeople, <span class="t-cm">// or your own search — see below</span>
+  <span class="t-key">typeToSearch</span>:        <span class="t-num">true</span>,         <span class="t-cm">// typing on the closed box opens it and searches</span>
+  <span class="t-key">highlightFirstMatch</span>: <span class="t-num">true</span>,         <span class="t-cm">// Enter takes the first match</span>
+});</pre>
+        </div>
+
+        <h3><code>typeToSearch</code></h3>
+        <p>A closed single select normally answers a letter with first-letter type-ahead, as a native <code>&lt;select&gt;</code> does: it looks among the options the <code>&lt;select&gt;</code> holds and silently chooses one. For a list whose options are on a server that is the wrong answer — type <code>amazon2@example.org</code> and type-ahead chooses <code>amazon@example.org</code> and stops. With <code>typeToSearch</code> the character opens the list and lands in the search box, with focus, and what is typed next goes on into the search.</p>
+        <table class="ref-table">
+          <thead><tr><th>Behaviour</th><th>What happens</th></tr></thead>
+          <tbody>
+            <tr><td>Which keys</td><td>Any key that types a character, including AltGr combinations (<code>@</code> on many European keyboards) and Option on Apple keyboards. Space and Enter still open the list, and the arrow keys still step (single) or open (multiple). Shortcuts, function keys, dead keys and keys an input method is composing with are left alone.</td></tr>
+            <tr><td>Multiple selects</td><td>Included. A letter on the closed box of a multiple select otherwise does nothing.</td></tr>
+            <tr><td>A list already open</td><td>With focus still on the control — the phone sheet opened with Enter, a list opened by a tap — the character goes into the search box too.</td></tr>
+            <tr><td>The <code>input</code> event</td><td>The search box is sent a bubbling <code>input</code> event for the character (<code>inputType: 'insertText'</code>), as typing in it sends: on <code>.ks-search-input</code> in the dropdown, or <code>.ks-mobile-search-input</code> when the phone sheet is what opened. It is not tagged <code>event.kselect</code> — it stands for a keystroke.</td></tr>
+            <tr><td>Without a search box</td><td>With <code>searchable: false</code> type-ahead stays.</td></tr>
+          </tbody>
+        </table>
+
+        <h3><code>highlightFirstMatch</code></h3>
+        <p>After a search, the first option it leaves is highlighted (<code>.ks-option-focused</code>, <code>aria-activedescendant</code>), so Enter chooses it with no arrow key first.</p>
+        <table class="ref-table">
+          <thead><tr><th>Behaviour</th><th>What happens</th></tr></thead>
+          <tbody>
+            <tr><td>When</td><td>At once for the select's own options; when the answer is rendered for <code>load</code>. While <code>load()</code> is out for a newer query nothing is highlighted, so Enter never takes a row of the answer before.</td></tr>
+            <tr><td>A new query</td><td>Starts over at its first match; the arrow keys go on from there. Emptying the box puts the highlight back where the list opened with it (see <code>revealSelection</code>).</td></tr>
+            <tr><td>Which row</td><td>The first enabled option on screen. Never the select-all row, nor a picked option that a <code>load</code> answer lists above its own rows. The <a href="#creating">create row</a> only when it is the one choice there is — Enter then creates.</td></tr>
+            <tr><td>Scrolling</td><td>The listbox scrolls to its top for the match. The page never scrolls.</td></tr>
+            <tr><td>Screen readers</td><td>The count is written to the live region first, then <code>aria-activedescendant</code> moves to the option.</td></tr>
+          </tbody>
+        </table>
+
+        <div class="callout callout-note">
+          <span class="callout-icon">ℹ</span>
+          <p><code>highlightFirstMatch</code> is opt-in because it changes what keys people have learned do: without it "type, <code>↓</code>, Enter" takes the first match; with it, the second. Turn it on for a whole site with <code>Kselect.defaults.highlightFirstMatch = true</code>.</p>
+        </div>
+
+        <p>Whatever the options, Enter always acts on what is typed: pressed before the search debounce has run, it applies the search first. And Enter in an open list never reaches the form, so a form that submits on Enter is safe.</p>
+      </section>
+
+
+      <!-- ── Your own search ────────────────────────────────────────────────── -->
+      <section class="doc-section" id="own-search">
+        <h2>Running the search yourself</h2>
+        <p>A host that already has its own server search — it listens for <code>input</code> on kselect's search boxes, replaces the <code>&lt;select&gt;</code>'s options with the answer and calls <a href="#api-refresh"><code>refresh()</code></a> — can keep it instead of moving to <a href="#remote-search"><code>load</code></a>.</p>
+
+        <div class="code-block">
+          <div class="code-block-header"><span class="code-lang">js</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+          <pre><span class="t-kw">const</span> ks = Kselect.<span class="t-fn">getInstance</span>(select);
+<span class="t-kw">let</span> latest = <span class="t-num">0</span>;
+
+document.<span class="t-fn">addEventListener</span>(<span class="t-str">'input'</span>, <span class="t-kw">function</span> (e) {
+  <span class="t-kw">if</span> (!e.target.<span class="t-fn">matches</span>(<span class="t-str">'.ks-search-input, .ks-mobile-search-input'</span>)) <span class="t-kw">return</span>;
+  <span class="t-kw">const</span> mine = ++latest;
+  ks.<span class="t-fn">setLoading</span>(<span class="t-num">true</span>);                       <span class="t-cm">// "Searching…", not "No results found"</span>
+  <span class="t-fn">search</span>(e.target.value).<span class="t-fn">then</span>(<span class="t-kw">function</span> (results) {
+    <span class="t-kw">if</span> (mine !== latest) <span class="t-kw">return</span>;             <span class="t-cm">// overtaken by a later keystroke</span>
+    <span class="t-fn">replaceOptions</span>(select, results);         <span class="t-cm">// your code: swap the unpicked &lt;option&gt;s</span>
+    ks.<span class="t-fn">refresh</span>();                            <span class="t-cm">// re-render; the filter and the highlight are kept</span>
+  }).<span class="t-fn">finally</span>(<span class="t-kw">function</span> () {
+    <span class="t-kw">if</span> (mine === latest) ks.<span class="t-fn">setLoading</span>(<span class="t-num">false</span>);
+  });
+}, <span class="t-num">true</span>);</pre>
+        </div>
+
+        <table class="ref-table">
+          <thead><tr><th>Piece</th><th>What it does for you</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#api-setLoading"><code>setLoading(true)</code></a></td><td>Says a search is out. kselect still filters the options the <code>&lt;select&gt;</code> holds by what is typed, and when that leaves none it would say <code>noResultsText</code> — the opposite of what the list is about to say. While loading it reads <code>loadingText</code> instead. Call it from the keystroke, not from when the request leaves, or the gap before your debounce fires still says no results.</td></tr>
+            <tr><td><a href="#api-refresh"><code>refresh()</code></a></td><td>Keeps an open list's place: the search filter, the scroll offset, and the row the keyboard is on (found again by its option, or by its value when you swapped in a new <code>&lt;option&gt;</code> for it). With <code>highlightFirstMatch</code>, an answer that brings the first match is highlighted when it is rendered. A count that has not changed is not announced again.</td></tr>
+            <tr><td><code>typeToSearch</code></td><td>Sends your listener the first character as an <code>input</code> event on the box that opened, so a search typed on the closed box reaches you like any other.</td></tr>
+          </tbody>
+        </table>
+
+        <div class="callout callout-tip">
+          <span class="callout-icon">💡</span>
+          <p>Unlike <code>load</code>, kselect goes on filtering your rows by the text typed, so put what the server matched on in the option's text.</p>
+        </div>
+      </section>
+
+
       <!-- ── Creating options ───────────────────────────────────────────────── -->
       <section class="doc-section" id="creating">
         <h2>Creating options</h2>
@@ -1011,6 +1103,18 @@ el.<span class="t-fn">dispatchEvent</span>(<span class="t-kw">new</span> <span c
               <td>Open the list already scrolled to the current selection (the first selected option in multi mode), centred in the dropdown when it would otherwise be off-screen. The scroll offset is applied before the dropdown is first painted, so the list <em>starts</em> at the selection rather than opening at the top and scrolling. An already-visible selection is left alone; nothing selected, or a selection inside a collapsed group, opens at the top (the group is not expanded). Applies to the mobile sheet too. <code>false</code> always opens at the top.</td>
             </tr>
             <tr>
+              <td><code>typeToSearch</code></td>
+              <td><span class="type-pill bool">boolean</span></td>
+              <td><span class="default-val">false</span></td>
+              <td>A character typed on the closed control opens the list with that character in the search box, and what is typed next goes on into the search — instead of first-letter type-ahead, which only looks among the options the <code>&lt;select&gt;</code> holds. For a list that searches a server. Single and multiple; needs <code>searchable</code>. See <a href="#keyboard-search">Search from the keyboard</a>.</td>
+            </tr>
+            <tr>
+              <td><code>highlightFirstMatch</code></td>
+              <td><span class="type-pill bool">boolean</span></td>
+              <td><span class="default-val">false</span></td>
+              <td>After a search, highlight the first option it leaves, so Enter takes it: at once for the select's own options, and when the answer arrives with <code>load</code>. Off by default because "type, ↓, Enter" would then take the second match. See <a href="#keyboard-search">Search from the keyboard</a>.</td>
+            </tr>
+            <tr>
               <td><code>dropdownWidth</code></td>
               <td><span class="type-pill">'control' | 'content'</span></td>
               <td><span class="default-val">'control'</span></td>
@@ -1044,7 +1148,7 @@ el.<span class="t-fn">dispatchEvent</span>(<span class="t-kw">new</span> <span c
               <td><code>loadingText</code></td>
               <td><span class="type-pill">string</span></td>
               <td><span class="default-val">'Searching…'</span></td>
-              <td>Shown in the dropdown and the mobile sheet while <code>load()</code> is pending.</td>
+              <td>Shown in the dropdown and the mobile sheet while <code>load()</code> is pending, or while the host says it is searching (<a href="#api-setLoading"><code>setLoading(true)</code></a>).</td>
             </tr>
             <tr>
               <td><code>create</code></td>
@@ -1215,6 +1319,7 @@ ks.<span class="t-fn">enable</span>();</pre>
           <div class="method-body">
             <p>Rebuilds the dropdown option list from the current state of the underlying <code>&lt;select&gt;</code>. Use this after adding, removing, or replacing <code>&lt;option&gt;</code> or <code>&lt;optgroup&gt;</code> elements programmatically. Equivalent to dispatching <code>kselect:sync</code>.</p>
             <p>It also re-reads the <code>&lt;select&gt;</code>'s runtime state — its <code>disabled</code> property, its <code>class</code>, and the validation ARIA listed under <a href="#accessibility">Accessibility</a> — so setting any of those on the native element is enough for the widget to follow. With the default <code>autoSync: true</code>, <code>refresh()</code> is called for you when they change.</p>
+            <p>An open list keeps its place through the rebuild: the search filter, the scroll offset, and the row the keyboard is on — found again by its option, or by its value when a new <code>&lt;option&gt;</code> was swapped in for it. A result count that has not changed is not announced again.</p>
             <div class="code-block">
               <div class="code-block-header"><span class="code-lang">js</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
               <pre><span class="t-cm">// Add option to native select, then sync the widget</span>
@@ -1222,6 +1327,26 @@ ks.<span class="t-fn">enable</span>();</pre>
 opt.value = <span class="t-str">'rust'</span>; opt.text = <span class="t-str">'Rust'</span>;
 selectEl.<span class="t-fn">appendChild</span>(opt);
 ks.<span class="t-fn">refresh</span>();</pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- setLoading -->
+        <div class="method-card" id="api-setLoading">
+          <div class="method-header">
+            <span class="method-name">setLoading</span>
+            <span class="method-sig">(on)</span>
+            <span class="method-returns">→ <span>void</span></span>
+          </div>
+          <div class="method-body">
+            <p>Shows (<code>true</code>) or ends (<code>false</code>) the loading state for a search your own code runs — see <a href="#own-search">Running the search yourself</a>. With <a href="#remote-search"><code>load</code></a> kselect does this by itself.</p>
+            <p>While it is on, the list reads <code>loadingText</code> where <code>noResultsText</code> would be, <code>.ks-loading</code> is on the wrapper, the dropdown and the mobile sheet, the listbox is <code>aria-busy</code>, the live region says <code>loadingText</code> rather than <code>noResultsText</code>, and the create row waits for the answer. Turning it off shows no-results again if that is what is left. The state is the host's: <code>close()</code> does not reset it, and it is independent of a <code>load()</code> of kselect's own. Does nothing with <code>nativeOnMobile</code> on a touch device, or after <code>destroy()</code>.</p>
+            <div class="code-block">
+              <div class="code-block-header"><span class="code-lang">js</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+              <pre>ks.<span class="t-fn">setLoading</span>(<span class="t-num">true</span>);   <span class="t-cm">// the search is out</span>
+<span class="t-cm">// …swap the &lt;option&gt;s for the answer, then:</span>
+ks.<span class="t-fn">refresh</span>();
+ks.<span class="t-fn">setLoading</span>(<span class="t-num">false</span>);</pre>
             </div>
           </div>
         </div>
@@ -1453,12 +1578,14 @@ Kselect.<span class="t-fn">init</span>(<span class="t-str">'select'</span>);</pr
           <tbody>
             <tr><td><code>↓</code> / <code>↑</code></td><td>Single mode: step the selection to the next/previous enabled option, as a closed native select does. Multi mode: open the dropdown.</td><td>Move the focused option. Focus starts on the current selection when the dropdown opens (see <code>revealSelection</code>), so the first press moves from there rather than from the top of the list. Moving into a collapsed group opens it; a group's select-all is a stop too.</td></tr>
             <tr><td><code>Alt</code> + <code>↓</code></td><td>Open the dropdown</td><td>—</td></tr>
-            <tr><td><code>Enter</code> / <code>Space</code></td><td>Open the dropdown</td><td><code>Enter</code> selects the focused option, or picks the create row</td></tr>
-            <tr><td>A letter or digit</td><td>Single mode: jump to the first option starting with it. Repeating the same key cycles through the matches; typing several different characters matches the whole prefix.</td><td>Types into the search box</td></tr>
+            <tr><td><code>Enter</code> / <code>Space</code></td><td>Open the dropdown</td><td><code>Enter</code> selects the focused option, or picks the create row. Pressed before the search debounce has run, it applies the search first. With <code>highlightFirstMatch</code> the first match is focused after each search</td></tr>
+            <tr><td>A letter or digit</td><td>Single mode: jump to the first option starting with it. Repeating the same key cycles through the matches; typing several different characters matches the whole prefix. With <code>typeToSearch</code> (single or multi): open the dropdown and start a search with it.</td><td>Types into the search box</td></tr>
             <tr><td><code>Esc</code></td><td>—</td><td>Close and return focus to the control</td></tr>
             <tr><td><code>Tab</code></td><td>Move to the next field</td><td>Close the dropdown</td></tr>
           </tbody>
         </table>
+
+        <p>The same keys work in the mobile sheet, from the control and from the sheet's search box; <code>Tab</code> in that box closes the sheet and moves on, <code>Shift</code> + <code>Tab</code> stays in it, and closing the sheet returns focus to the control. A row the search filters out gives the keyboard up, so <code>Enter</code> never takes an option that is not on screen. Keys an input method is composing with are left to it.</p>
 
         <p>In the mobile sheet the same listbox moves into the sheet's options area, and the sheet's search box carries <code>aria-controls</code> pointing at it and <code>aria-autocomplete="list"</code>, as the dropdown's search box does. With <a href="#remote-search"><code>load</code></a>, the listbox is <code>aria-busy</code> while a request is pending, and the result count is announced when the answer arrives.</p>
 

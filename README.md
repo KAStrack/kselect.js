@@ -12,6 +12,7 @@ kselect.js progressively enhances native `<select>` elements with live search, m
 
 - **Searchable** - live filtering as you type; optgroups auto-expand on match
 - **Remote search** - with `load`, search a list too large to load on the server as the user types; picked results become real `<option>`s, with the server's colours and groups
+- **Search from the keyboard** - with `typeToSearch`, typing on the closed box opens the list and searches; with `highlightFirstMatch`, Enter takes the first match
 - **Create from the search box** - with `create`, a query nothing matches is offered as a new option (tags, labels), created on your server and selected
 - **Single & multi select** - both modes supported, auto-detected from the `<select>` element
 - **Tag-style multi select** - selected values appear as removable inline pills
@@ -26,7 +27,7 @@ kselect.js progressively enhances native `<select>` elements with live search, m
 - **Syncs the native `<select>`** - all selections are reflected back to the real element
 - **Native `change` event** - fires on the original `<select>` so existing listeners and frameworks work without changes
 - **Custom events** - `kselect:change`, `kselect:open`, `kselect:close`, `kselect:create`
-- **Keyboard accessible** - Arrow keys, Enter, Escape, and Tab navigation fully supported, plus native-style arrow stepping and first-letter type-ahead on a closed single select
+- **Keyboard accessible** - Arrow keys, Enter, Escape, and Tab navigation fully supported, in the dropdown and the phone sheet, plus native-style arrow stepping and first-letter type-ahead on a closed single select
 - **Screen reader friendly** - WCAG 2.1 AA compliant with full ARIA attributes
 - **Themeable** - ~40 CSS custom properties; 20 ready-made themes included
 - **Lightweight** - single `.js` + single `.css`, minified versions included, zero dependencies
@@ -172,12 +173,14 @@ Precedence, highest first: per-instance options → `data-` attributes → [`Kse
 | `showEmptyOptGroups` | boolean | `true` | Whether empty `<optgroup>` headers (groups with no `<option>` children) appear in the dropdown. `true` always shows the header; `false` omits the optgroup entirely |
 | `copyClassName` | boolean | `true` | Copy the source `<select>`'s `class` onto the wrapper `<div>`. Set `false` when that class styles the *native* control. Also disables class *mirroring* on `refresh()` — see [Form-framework classes](#form-framework-classes-on-the-select) |
 | `revealSelection` | boolean | `true` | Open the list already scrolled to the current selection (the first selected option in multi mode), centred if it would otherwise be off-screen. Nothing selected, or a selection inside a collapsed group, opens at the top. `false` always opens at the top |
+| `typeToSearch` | boolean | `false` | A character typed on the closed control opens the list with that character in the search box, and what is typed next goes on into the search — instead of first-letter type-ahead, which only looks among the options the `<select>` holds. For a list that searches a server. Single and multiple; needs `searchable`. See [Searching from the keyboard](#searching-from-the-keyboard) |
+| `highlightFirstMatch` | boolean | `false` | After a search, highlight the first option it leaves, so Enter takes it: at once for the select's own options, and when the answer arrives with `load`. Off by default because "type, ↓, Enter" would then take the second match. See [Searching from the keyboard](#searching-from-the-keyboard) |
 | `dropdownWidth` | `'control'`\|`'content'` | `'control'` | How wide the open list is. `'control'` = exactly as wide as the control. `'content'` = at least that wide, and wider to fit its widest option, group heading, detail line, notice or search placeholder, up to the visible width less 8px a side; past that, rows ellipsis as before. Measured once each time the list opens, so it does not change as the search filters. The phone sheet is unaffected. See [Lists wider than their box](#lists-wider-than-their-box-dropdownwidth) |
 | `dropdownParent` | `null`\|`'wrapper'`\|Element\|string\|function | `null` | Where the dropdown (and the mobile sheet) is mounted. `null` = `<body>`, which escapes every overflow ancestor; `'wrapper'` = inside the widget's own `.ks-wrapper`; an element, a CSS selector (resolved in the select's own root, so it may name an element inside a Shadow DOM) or `function(select, wrapper)` returning one. See [Mounting the dropdown elsewhere](#mounting-the-dropdown-elsewhere-shadow-dom) |
 | `load` | function\|null | `null` | Remote source: `function(query, signal)` returning an array, or a promise of one, of `{ value, label, detail }`. Called (debounced) as the user types in either search box; its answer replaces the offered rows. See [Remote search](#remote-search-load) |
 | `loadDelay` | number | `250` | Debounce, in ms, before `load()` is called (with `load`, the search boxes use this instead of their 100 ms filter delay) |
 | `loadMinChars` | number | `1` | Queries shorter than this filter the select's own options locally instead of calling `load()`. An empty box always shows the select's own options |
-| `loadingText` | string | `'Searching…'` | Shown in the dropdown and the mobile sheet while `load()` is pending |
+| `loadingText` | string | `'Searching…'` | Shown in the dropdown and the mobile sheet while `load()` is pending, or while the host says it is searching (`setLoading(true)`) |
 | `create` | function\|null | `null` | Offer the typed query as a new option: `function(query)` returning a value, a `{ value, label, detail, className, color }` record, or a promise of either. See [Creating options](#creating-options-create) |
 | `createText` | string | `'Create “{query}”'` | The create row; `{query}` = the trimmed query, always plain text (never HTML, even with `allowHtml`) |
 | `createMatch` | function\|null | `null` | `function(query, label)` → `true` when an offered row already equals the query (no create row then). Default: equal ignoring case, accents and extra spaces, by the page language's rules |
@@ -202,7 +205,8 @@ Precedence, highest first: per-instance options → `data-` attributes → [`Kse
 | `close()` | Close the dropdown |
 | `enable()` | Enable the control |
 | `disable()` | Disable the control |
-| `refresh()` | Rebuild the option list from the native `<select>` DOM, and re-read its `disabled` state, `class`, and validation ARIA |
+| `refresh()` | Rebuild the option list from the native `<select>` DOM, and re-read its `disabled` state, `class`, and validation ARIA. An open list keeps its place: the row the keyboard is on, the search filter and the scroll offset |
+| `setLoading(on)` | Show (`true`) or end (`false`) the loading line for a search your own code runs — see [Running the search yourself](#running-the-search-yourself-setloading) |
 | `destroy()` | Remove the widget and restore the original `<select>` |
 
 ### Static methods
@@ -513,6 +517,63 @@ Kselect.init('#assignee', {
 - **Labels follow `allowHtml`** like any option text; `detail` is always plain text.
 - Works with `dropdownParent` inside a Shadow DOM, and under a `style-src` without `'unsafe-inline'`: the loading and answer states are classes, and the few inline styles kselect sets elsewhere are CSSOM writes, which `style-src` does not govern. Ignored with `nativeOnMobile` on touch devices and with `searchable: false`.
 
+### Searching from the keyboard
+
+Two options, both off by default, make a list that searches work without the mouse:
+
+```js
+Kselect.init('#assignee', {
+  load: searchPeople,          // or your own search — see below
+  typeToSearch: true,          // typing on the closed box opens it and searches
+  highlightFirstMatch: true,   // Enter takes the first match
+});
+```
+
+**`typeToSearch`.** A closed single select normally answers a letter with first-letter type-ahead, as a native `<select>` does: it looks among the options the `<select>` holds and silently chooses one. For a list whose options are on a server that is the wrong answer — type `amazon2@example.org` and type-ahead chooses `amazon@example.org` and stops. With `typeToSearch` the character opens the list and lands in the search box, with focus, and what is typed next goes on into the search.
+
+- Any key that types a character counts, including AltGr combinations (`@` on many European keyboards) and Option on Apple keyboards. Space and Enter still open the list, and the arrow keys still step (single) or open (multiple). Shortcuts, function keys, dead keys and input-method keys are left alone.
+- It applies to multiple selects too, where a letter on the closed box otherwise does nothing — and to a list that is open with focus still on the control (the phone sheet opened with Enter).
+- The search box is sent a bubbling `input` event for the character, as typing in it sends: on `.ks-search-input` in the dropdown, or `.ks-mobile-search-input` when the phone sheet is what opened. It is not tagged `event.kselect` — it stands for a keystroke.
+- With `searchable: false` there is no search box, and type-ahead stays.
+
+**`highlightFirstMatch`.** After a search, the first option it leaves is highlighted (`.ks-option-focused`, `aria-activedescendant`), so Enter chooses it with no arrow key first.
+
+- At once for the select's own options; when the answer is rendered for `load`. While `load()` is out for a newer query nothing is highlighted, so Enter never takes a row of the answer before.
+- A new query starts over at its first match, and the arrow keys go on from there. Emptying the box puts the highlight back where the list opened with it.
+- The first match is the first enabled option on screen — never the select-all row, nor a picked option that a `load` answer lists above its own rows. The [create row](#creating-options-create) is highlighted only when it is the one choice there is; Enter then creates.
+- The listbox scrolls to its top for the match; the page never scrolls. Screen readers are given the count first, then the option.
+- It is opt-in because it changes what keys people have learned do: without it "type, ↓, Enter" takes the first match; with it, the second. Turn it on for a whole site with `Kselect.defaults.highlightFirstMatch = true`.
+
+Whatever the options, Enter always acts on what is typed: pressed before the search debounce has run, it applies the search first. And Enter in an open list never reaches the form (`preventDefault`), so a form that submits on Enter is safe.
+
+### Running the search yourself (`setLoading`)
+
+A host that already has its own server search — it listens for `input` on kselect's search boxes, replaces the `<select>`'s options with the answer and calls `refresh()` — can keep it. Three things make that work as well as `load`:
+
+```js
+const ks = Kselect.getInstance(select);
+let latest = 0;
+
+document.addEventListener('input', function (e) {
+  if (!e.target.matches('.ks-search-input, .ks-mobile-search-input')) return;
+  const mine = ++latest;
+  ks.setLoading(true);                       // "Searching…", not "No results found"
+  search(e.target.value).then(function (results) {
+    if (mine !== latest) return;             // overtaken by a later keystroke
+    replaceOptions(select, results);         // your code: swap the unpicked <option>s
+    ks.refresh();                            // re-render; the filter and the highlight are kept
+  }).finally(function () {
+    if (mine === latest) ks.setLoading(false);
+  });
+}, true);
+```
+
+- **`setLoading(true)`** says a search is out. kselect still filters the options the `<select>` holds by what is typed, and when that leaves none it would say `noResultsText` — the opposite of what the list is about to say. While loading it reads `loadingText` instead, the listbox is `aria-busy`, `.ks-loading` is on the wrapper, the dropdown and the sheet, and the live region says `loadingText`. The create row waits too. **`setLoading(false)`** ends it; no-results shows again if that is what is left. Call it from the keystroke, not from when the request leaves, or the gap before your debounce fires still says no results. The state is yours: `close()` does not reset it, and a `load()` of kselect's own is independent of it.
+- **`refresh()` keeps an open list's place**: the search filter, the scroll offset, and the row the keyboard is on (found again by its option, or by its value when you swapped in a new `<option>` for it). With `highlightFirstMatch`, an answer that brings the first match is highlighted when it is rendered. A count that has not changed is not announced again.
+- **`typeToSearch` sends your listener the first character** as an `input` event on the box that opened, so a search typed on the closed box reaches you like any other.
+
+Unlike `load`, kselect goes on filtering your rows by the text typed, so put what the server matched on in the option's text.
+
 ### A detail line on any option
 
 `data-ks-detail` on an `<option>` renders a second, plain-text line under its label (`.ks-option-detail`), with or without `load`. It takes the row's colour by default; set `--ks-color-option-detail` to soften it, and check its contrast on selected and hovered rows. Local search matches the label only.
@@ -732,7 +793,7 @@ The same applies to `disabled`: setting `select.disabled = true` disables the wi
 
 Every small button has a hit area of at least 24 × 24 CSS px (WCAG 2.2 SC 2.5.8) — see [Target size](#target-size). Per-option `lang` / `dir` are carried onto the rendered labels (see [`lang` and `dir`](#lang-and-dir)), and kselect's own accessible names are translatable (see [Translating kselect](#translating-kselect)).
 
-When the dropdown opens it starts at the current selection (see `revealSelection`), and keyboard focus starts there too — the first `↓` / `↑` moves from the selected option, as in a native `<select>`, rather than from the top of the list.
+When the dropdown opens it starts at the current selection (see `revealSelection`), and keyboard focus starts there too — the first `↓` / `↑` moves from the selected option, as in a native `<select>`, rather than from the top of the list. A row the search filters out gives the keyboard up, so Enter never takes an option that is not on screen. The arrow keys, Enter and Escape work the same in the phone sheet, and closing the sheet returns focus to the control. Keys an input method is composing with are left to it.
 
 The list is a `role="listbox"` (the options `<ul>`, `ks-listbox-<id>`), named as the control is, holding only options and `role="group"`s named by their optgroup's label; the live region and the notices sit beside it. The control's and both search boxes' `aria-controls` point at it, on desktop and in the mobile sheet, where the same list moves. Group headers are names, not buttons: click one to collapse its group, and the arrow keys open a collapsed group when they move into it. A group's select-all (`selectAllGroups`) is an option of the group, "Select all in {group}", reached by the arrows and toggled by Enter. Options blocked by `maxSelect` are `aria-disabled` while the limit holds.
 

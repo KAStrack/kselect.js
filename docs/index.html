@@ -7,8 +7,8 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="kselect.min.css?v=1.13.0">
-  <link rel="stylesheet" href="index.css?v=1.13.0">
+  <link rel="stylesheet" href="kselect.min.css?v=1.14.0">
+  <link rel="stylesheet" href="index.css?v=1.14.0">
 </head>
 <body>
 
@@ -1192,6 +1192,73 @@ ks.<span class="fn">setValue</span>([<span class="str">'cheese'</span>, <span cl
       </div>
     </div>
 
+    <!-- ── DEMO: typeToSearch / highlightFirstMatch ── -->
+    <div class="demo-card">
+      <div class="demo-card-header">
+        <div class="demo-icon">⌨️</div>
+        <div>
+          <div class="demo-card-title">Search from the keyboard — <code>typeToSearch</code> &amp; <code>highlightFirstMatch</code></div>
+          <div class="demo-card-desc">Two lists that search a server, used without the mouse. Tab to either box and type, without opening it first: the list opens with what you typed in its search box, the first match is highlighted when the answer arrives, and Enter takes it. The From box lists your addresses and offers any other at your domain — try <code>amazon2</code>. The People box is a multiple select that finds people by name or team — try <code>an</code>, Enter, then another name.</div>
+        </div>
+      </div>
+      <div class="demo-card-body">
+        <div class="split">
+          <div>
+            <div class="section-label"><label for="from-demo">From</label></div>
+            <select id="from-demo">
+              <option value="">Type an address…</option>
+              <option value="hello@example.org">hello@example.org</option>
+              <option value="amazon@example.org">amazon@example.org</option>
+              <option value="billing@example.org">billing@example.org</option>
+            </select>
+            <div class="output-row">
+              <span class="output-label">Value:</span>
+              <span class="output-value" id="from-demo-output">—</span>
+            </div>
+          </div>
+          <div>
+            <div class="section-label"><label for="people-demo">People</label></div>
+            <select id="people-demo" multiple data-placeholder="Type a name…">
+              <option value="p1" data-ks-detail="Accounts">Ada Smith</option>
+              <option value="p2" data-ks-detail="Sales">Jon Jones</option>
+              <option value="p3" data-ks-detail="Design">Mina Okafor</option>
+            </select>
+            <div class="output-row">
+              <span class="output-label">Value:</span>
+              <span class="output-value" id="people-demo-output">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="demo-card-footer">
+        <button class="view-source-btn" onclick="toggleSource(this)">
+          <svg class="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 4L6 8L10 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          View source
+        </button>
+        <div class="source-block">
+          <pre><span class="fn">Kselect</span>.<span class="fn">init</span>(<span class="str">'#from'</span>, {
+  <span class="key">typeToSearch</span>: <span class="kw">true</span>,          <span class="cm">// typing on the closed box opens it and searches</span>
+  <span class="key">highlightFirstMatch</span>: <span class="kw">true</span>,   <span class="cm">// Enter takes the first match</span>
+  <span class="key">load</span>: <span class="kw">function</span> (query, signal) {
+    <span class="kw">return</span> <span class="fn">fetch</span>(<span class="str">'/api/mail/from?q='</span> + <span class="fn">encodeURIComponent</span>(query), { signal })
+      .<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());   <span class="cm">// [{ value, label, detail }]</span>
+  },
+});
+
+<span class="cm">// The same two options on a multiple select: Enter adds the first match</span>
+<span class="cm">// and the list stays open for the next name.</span>
+<span class="fn">Kselect</span>.<span class="fn">init</span>(<span class="str">'#people'</span>, {
+  <span class="key">typeToSearch</span>: <span class="kw">true</span>,
+  <span class="key">highlightFirstMatch</span>: <span class="kw">true</span>,
+  <span class="key">load</span>: <span class="kw">function</span> (query, signal) {
+    <span class="kw">return</span> <span class="fn">fetch</span>(<span class="str">'/api/people?q='</span> + <span class="fn">encodeURIComponent</span>(query), { signal })
+      .<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());   <span class="cm">// [{ value, label, detail: team }]</span>
+  },
+});</pre>
+        </div>
+      </div>
+    </div>
+
   </div><!-- /demo-grid -->
 
   <div class="sponsored-by-kastrack">
@@ -1205,8 +1272,8 @@ ks.<span class="fn">setValue</span>([<span class="str">'cheese'</span>, <span cl
 
 </div><!-- /container -->
 
-<script src="kselect.min.js?v=1.13.0"></script>
-<script src="example.js?v=1.13.0"></script>
-<script src="index.js?v=1.13.0"></script>
+<script src="kselect.min.js?v=1.14.0"></script>
+<script src="example.js?v=1.14.0"></script>
+<script src="index.js?v=1.14.0"></script>
 </body>
 </html>

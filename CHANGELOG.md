@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [1.14.0] — 2027-01-01
+
+For selects that search a server, used from the keyboard: typing on the closed box searches, Enter takes the first match, and a host that runs the search itself can say "Searching…" while it asks. The two new options are off by default, so a select without them opens, filters and answers keys as in 1.13.0, apart from the fixes under Changed and Fixed.
+
+### Added
+
+- **`typeToSearch` — a character typed on the closed box starts a search.** The list opens with the character in its search box and focus there, so what is typed next goes on into the search. Without it (the default) a closed single select keeps native-style first-letter type-ahead, which looks only among the options the `<select>` holds and chooses one silently — wrong for a list whose options are on a server. Works for multiple selects too, where a letter on the closed box used to do nothing.
+  - **Which keys:** one that types a character, AltGr combinations (`@` on many European keyboards) and Option on Apple keyboards included. Space and Enter open the list and the arrow keys step or open, as before; Ctrl / Cmd shortcuts, Alt accelerators, function keys, dead keys and keys an input method is composing with are left alone.
+  - **The search box is sent a real `input` event** (bubbling, `inputType: 'insertText'`), exactly as typing in it sends, on whichever box opened: `.ks-search-input` in the dropdown, `.ks-mobile-search-input` in the phone sheet. kselect's own filter and `load` hear it, and so does a host that runs its search by listening on those boxes.
+  - **With the list already open and focus on the control** (the phone sheet opened with Enter; a list opened by a tap) the character goes into the search box too.
+  - Needs `searchable`; with `searchable: false` type-ahead stays.
+- **`highlightFirstMatch` — Enter takes the first match.** After a search, the first option it leaves gets the keyboard highlight (`.ks-option-focused`, `aria-activedescendant`), so Enter chooses it without an arrow key: at once for the select's own options, and when the answer is rendered for `load`.
+  - **A new query starts over** at its first match; the arrow keys go on from there. The same query re-rendered (see `refresh()` below) keeps the row the arrow keys chose.
+  - **Never a stale row:** while `load()` is out for a newer query nothing is highlighted, so Enter cannot take a row of the answer before. Enter inside the search debounce applies what is typed first (see Changed).
+  - **Which row:** the first enabled option on screen. Not the select-all row, not a picked option a `load` answer carries above its own rows, and the create row only when it is the one choice there is — then Enter creates.
+  - **An emptied box** goes back to how the list opened: the highlight on the selection (`revealSelection`), or none.
+  - The listbox scrolls to its top for the match; the page never scrolls. The count is written to the live region before the highlight moves.
+  - Off by default because it changes what a learned key sequence does: "type, ↓, Enter" takes the first match today and would take the second.
+- **`setLoading(true | false)` — the loading line for a search the host runs.** For a host that searches its server itself (listening on the search boxes, replacing the `<select>`'s options and calling `refresh()`) instead of through `load`. While it is `true` the list reads `loadingText` where `noResultsText` would be — a list the typed words leave empty is not known to be empty until the server has answered — with `.ks-loading` on the wrapper, the dropdown and the sheet, `aria-busy` on the listbox, and the live region saying `loadingText` rather than `noResultsText`. The create row waits for the answer, as with `load`. `false` shows no-results again if that is what is left. The host owns the state: `close()` does not reset it, and it is independent of a `load()` of kselect's own. A select without `load` gets its loading line on the first call, so nothing is added to one that never calls it.
+- **The keyboard works in the phone sheet.** The arrow keys, Enter and Escape now act on the sheet's list, from the control and from the sheet's search box (they silently did nothing: the handlers looked for rows in the dropdown, which the list has left). Tab in the sheet's search box closes the sheet and moves on, as in the dropdown; Shift+Tab stays in the sheet. `aria-activedescendant` is set on the sheet's search box as well.
+
+### Changed
+
+- **`refresh()` and `kselect:sync` keep an open list's place.** The rebuild used to drop the row the keyboard was on, so the next arrow key started from the top and `aria-activedescendant` was left naming whichever row took over that id. The row is now found again by its option (or its value, when the host swapped in a new `<option>`), the scroll offset is kept, and a row whose option is gone leaves no highlight. This is what lets a host swap the options under a search and still have Enter take a match; it also covers the `autoSync` pass that follows any attribute change on the `<select>`.
+- **Enter acts on what is typed.** Enter pressed before the search debounce has run applies the search first, as picking the create row already did, so it never acts on the list of a moment ago. With `load` the request starts at once.
+- **A rebuild does not repeat the count.** `refresh()` with an unchanged result count leaves the live region alone; a host whose swap triggers several rebuilds is announced once.
+
+### Fixed
+
+- **Enter took an option the search had hidden.** A list opened on its selection keeps the keyboard on that row; typing a query that filtered the row out left it there, invisibly, so Enter chose it again and closed the list. A row that is no longer on screen now loses the keyboard, and `aria-activedescendant` with it.
+- **Enter and the arrow keys during IME composition** (confirming a candidate, moving through the candidates) no longer act on the list.
+- **Closing the phone sheet with focus inside it** (its search box, its close button) dropped focus on `<body>`. It returns to the control, as it does from the dropdown.
+- **`noResultsText` could show while `load()` was pending** if the list was rebuilt meanwhile (`refresh()`, `autoSync`).
+
+---
+
 ## [1.13.0] — 2026-11-18
 
 For selects in narrow boxes — filter bars, table cells, sidebars — whose open list was exactly as wide as the box, so long options were cut off with an ellipsis ("General qu…") and people could not read what they were choosing. Opt-in: without the new option every list opens exactly as in 1.12.0.

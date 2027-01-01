@@ -1,6 +1,6 @@
 /*!
  * kselect.js - A modern, accessible select replacement
- * Version 1.13.0
+ * Version 1.14.0
  * Vanilla JavaScript, no dependencies
  */
 (function (root, factory) {
@@ -15,7 +15,7 @@
   // Keep in sync with the banner comment above and docs/kselect.css. Exposed as
   // Kselect.version and embedded as an HTML comment in the mobile sheet so a
   // cached build is easy to spot via "Inspect Element".
-  const KSELECT_VERSION = '1.13.0';
+  const KSELECT_VERSION = '1.14.0';
 
   // The live region's count strings, by default. _resultsText compares
   // against them to tell a translated resultsText from an untouched one.
@@ -110,6 +110,27 @@
 
   function uniqueId() {
     return 'ks-' + Math.random().toString(36).slice(2, 9);
+  }
+
+  // The character a keydown types, or '' when it types none: a named key
+  // (Enter, F5, Dead), a space (which opens the list), a shortcut, or a key
+  // an input method is composing with. AltGr types characters ("@" on many
+  // European keyboards) and reports as Ctrl+Alt, so it is asked for by name;
+  // Option types them on Apple keyboards ("@" on a German one), where plain
+  // Alt elsewhere is a menu accelerator whose e.key is the bare letter.
+  const APPLE_KEYBOARD = typeof navigator !== 'undefined' &&
+    /Mac|iPhone|iPad|iPod/.test(navigator.platform || '');
+  function typedCharacter(e) {
+    const key = e.key;
+    if (typeof key !== 'string' || key === ' ' || e.isComposing || e.keyCode === 229) return '';
+    // One UTF-16 unit, or the two of a single astral character.
+    const single = key.length === 1 ||
+      (key.length === 2 && key.charCodeAt(0) >= 0xD800 && key.charCodeAt(0) <= 0xDBFF);
+    if (!single) return '';
+    const altGr = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+    if (!altGr && (e.ctrlKey || e.metaKey)) return '';
+    if (!altGr && e.altKey && !APPLE_KEYBOARD) return '';
+    return key;
   }
 
   // ─── Core Kselect class ─────────────────────────────────────────────────────
@@ -230,6 +251,8 @@
       showEmptyOptGroups: true,   // when an <optgroup> has no <option> children, true keeps its header in the dropdown; false omits it entirely
       copyClassName: true,        // copy the source <select>'s class onto the wrapper <div>; set false when that class styles the native control (borders/padding) and would double up around .ks-control
       revealSelection: true,      // on open, start the list scrolled so the (first) selected option is visible and centred; false = always open at the top
+      typeToSearch: false,        // a character typed on the closed control opens the list and starts a search with it, instead of first-letter type-ahead — for a list that searches a server, whose own options are not all there is
+      highlightFirstMatch: false, // after a search, the first option it leaves is highlighted, so Enter takes it — at once for a local filter, and when the answer arrives for a remote one
       dropdownWidth: 'control',   // 'control' = the open list is exactly as wide as the control; 'content' = at least that wide, growing to fit its widest row (measured once per open, all options), within the visible area less 8px a side
       dropdownParent: null,       // where the dropdown and the mobile sheet are mounted: null = <body> (escapes every overflow ancestor); 'wrapper' = inside .ks-wrapper; an Element, a CSS selector, or a function(select, wrapper) returning one — for a Shadow DOM or a scoped theme
       load: null,                 // remote source: function(query, signal) returning (a promise of) [{ value, label, detail }]; called as the user types in either search box, and its answer replaces the offered rows
@@ -539,6 +562,9 @@
     // Remote-search loading line (load option). Shown by CSS while the
     // dropdown carries .ks-loading — a class, not an inline style, so it
     // needs nothing from style-src.
+    // Built here for a `load` select; a select whose host searches from
+    // outside gets the same two lines on its first setLoading(true)
+    // (_ensureLoadingText), so every other select's markup is unchanged.
     let loadingEl = null;
     if (typeof this.options.load === 'function') {
       loadingEl = document.createElement('div');
@@ -546,6 +572,7 @@
       loadingEl.textContent = this.options.loadingText;
       dropdown.insertBefore(loadingEl, optionsList);
     }
+    this._hasLoadingText = !!loadingEl;
 
     // Live region announces status changes (no results, count) to screen readers
     const liveRegion = document.createElement('div');
@@ -938,7 +965,12 @@
     const answered = {};
     this._remote.options.forEach(function (o) { answered[o.value] = true; });
     Array.prototype.forEach.call(this.select.options, function (o) {
-      if (o.selected && o.value !== '' && !answered[o.value]) self._renderOption(o, container, null);
+      if (o.selected && o.value !== '' && !answered[o.value]) {
+        self._renderOption(o, container, null);
+        // Carried over, not an answer to the query: highlightFirstMatch
+        // passes it by, or Enter would take the current choice again.
+        if (container.lastChild) container.lastChild._ksCarried = true;
+      }
     });
     const groups = [];
     const byName = {};
@@ -1366,6 +1398,16 @@
       self._handleKeydown(e);
     });
 
+    // The phone sheet's search box takes the same keys (1.14.0), now that a
+    // keyboard can be typing there: typeToSearch puts focus in it, and a
+    // narrow touch screen may have a keyboard attached. Tab leaves the
+    // sheet's last control, so it closes the sheet as it closes the
+    // dropdown; Shift+Tab is the browser's, back to the sheet's own buttons.
+    this._mobileSearchInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab' && e.shiftKey) return;
+      self._handleKeydown(e);
+    });
+
     this._searchInput.addEventListener('click', function (e) {
       e.stopPropagation();
     });
@@ -1478,9 +1520,10 @@
 
     // Sync from external select changes
     this.select.addEventListener('kselect:sync', function () {
+      const mark = self._open ? self._markFocus() : null;
       self._syncFromSelect();
       self._buildOptionsList();
-      if (self._searchQuery) self._filterOptions(self._searchQuery);
+      self._afterRebuild(mark);
     });
 
     // ── Auto-sync with the underlying <select> ──
@@ -1516,6 +1559,9 @@
 
   Kselect.prototype._handleKeydown = function (e) {
     const key = e.key;
+    // A key the input method is using — Enter confirming a composition, an
+    // arrow moving through its candidates — is not one of ours.
+    if (e.isComposing || e.keyCode === 229) return;
     if (!this._open) {
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         e.preventDefault();
@@ -1531,6 +1577,12 @@
       } else if (key === 'Enter' || key === ' ') {
         e.preventDefault();
         this.open();
+      } else if (this.options.typeToSearch && this.options.searchable && typedCharacter(e)) {
+        // typeToSearch: the character opens the list and is its first
+        // search, single or multiple. Type-ahead would look among the
+        // options the select happens to hold and silently choose one.
+        e.preventDefault();
+        this._typeToSearch(typedCharacter(e));
       } else if (!this.isMultiple && key.length === 1 &&
                  !e.ctrlKey && !e.metaKey && !e.altKey) {
         // First-letter type-ahead, the last piece of closed-control parity
@@ -1553,7 +1605,10 @@
       this._moveFocus(-1);
     } else if (key === 'Enter') {
       e.preventDefault();
-      const focused = this._dropdown.querySelector('.ks-option-focused');
+      // The box may be ahead of the list (its filter is debounced): Enter
+      // acts on what is typed, never on the rows of a moment ago.
+      this._flushSearch();
+      const focused = this._optionsList.querySelector('.ks-option-focused');
       if (focused) {
         if (focused.classList.contains('ks-create')) {
           this._activateCreate();
@@ -1568,6 +1623,13 @@
       }
     } else if (key === 'Tab') {
       this.close();
+    } else if (this.options.typeToSearch && this.options.searchable &&
+               e.target !== this._searchInput && e.target !== this._mobileSearchInput && typedCharacter(e)) {
+      // typeToSearch with the list open and focus still on the control —
+      // the phone sheet opened with Enter, a list opened by a tap: what is
+      // typed belongs in the search box all the same.
+      e.preventDefault();
+      this._typeToSearch(typedCharacter(e));
     }
   };
 
@@ -1632,6 +1694,186 @@
     }
   };
 
+  // typeToSearch: a character typed on the control opens the list (if it
+  // is closed) and goes into the search box — the dropdown's, or the phone
+  // sheet's when that is what is open — with focus, so what is typed next
+  // goes on into the search. The box is sent a bubbling `input` event, as
+  // typing in it sends: kselect's own (debounced) filter hears it, and so
+  // does a host that runs its search from outside by listening on the box.
+  Kselect.prototype._typeToSearch = function (ch) {
+    if (this.isDisabled) return;
+    if (!this._open) this.open();
+    if (!this._open) return;
+    const input = this._isSheetOpen() ? this._mobileSearchInput : this._searchInput;
+    // Empty after open(); when the list was open already, what the box holds
+    // is kept and the character follows it.
+    input.value += ch;
+    // open() focuses the dropdown's box for a key, and never the sheet's (a
+    // tap must not raise the on-screen keyboard). A character means there is
+    // a keyboard, and it goes on typing here. Nothing scrolls: the page
+    // behind the sheet is pinned, and the dropdown's box is by the control.
+    if ((rootOf(this.select).activeElement || document.activeElement) !== input) {
+      try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
+    }
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (err) { /* not a text field to the browser */ }
+    let event;
+    try {
+      event = new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: ch });
+    } catch (err) {
+      event = document.createEvent('Event');
+      event.initEvent('input', true, false);
+    }
+    input.dispatchEvent(event);
+  };
+
+  // Applies a search the box holds but the list has not caught up with —
+  // the filter is debounced, so for a moment what is typed is ahead of the
+  // rows. Enter and the create row act on what is typed. With load() this
+  // starts the request at once. Returns whether anything was applied.
+  Kselect.prototype._flushSearch = function () {
+    const input = this._isSheetOpen() ? this._mobileSearchInput : this._searchInput;
+    if (!input || input.value === (this._searchQuery || '')) return false;
+    if (this._debouncedFilter) this._debouncedFilter.cancel();
+    if (this._debouncedMobileFilter) this._debouncedMobileFilter.cancel();
+    this._wrapper.classList.toggle('ks-searching', input.value.length > 0);
+    this._applySearch(input.value);
+    return true;
+  };
+
+  // ─── The keyboard's row ──────────────────────────────────────────────────────
+
+  // aria-activedescendant on whichever element holds real focus while the
+  // list is open: the control, its search box, or the phone sheet's.
+  Kselect.prototype._setActiveDescendant = function (id) {
+    [this._control, this._searchInput, this._mobileSearchInput].forEach(function (el) {
+      if (!el) return;
+      if (id) el.setAttribute('aria-activedescendant', id);
+      else el.removeAttribute('aria-activedescendant');
+    });
+  };
+
+  // Can the keyboard be on this row? Enabled, and on screen: not filtered
+  // out, not in a collapsed group, not in a hidden list.
+  Kselect.prototype._isReachable = function (li) {
+    return !!li && !li.classList.contains('ks-option-disabled') && li.offsetParent !== null;
+  };
+
+  // highlightFirstMatch: the first option the search left that Enter can
+  // take. The create row counts only when it is the one choice there is —
+  // with matches above or below it, Enter takes a match, and creating is an
+  // arrow key away.
+  Kselect.prototype._firstMatch = function () {
+    const rows = this._optionsList.querySelectorAll('.ks-option:not(.ks-select-all):not(.ks-create):not(.ks-hidden)');
+    for (let i = 0; i < rows.length; i++) {
+      // Not a picked row a remote answer carries above its own (_renderRemote).
+      if (!rows[i]._ksCarried && this._isReachable(rows[i])) return rows[i];
+    }
+    const create = this._createEl;
+    if (create && this._isReachable(create) && !create.classList.contains('ks-create-pending') &&
+        !create.classList.contains('ks-option-at-limit')) {
+      return create;
+    }
+    return null;
+  };
+
+  // Scrolls the listbox — never the page, which scrollIntoView() may move —
+  // so `li` is inside it.
+  Kselect.prototype._keepInView = function (li) {
+    const list = this._optionsList;
+    const lRect = list.getBoundingClientRect();
+    const rRect = li.getBoundingClientRect();
+    const top = rRect.top - lRect.top - list.clientTop;
+    if (top < 0) list.scrollTop += top;
+    else if (top + rRect.height > list.clientHeight) list.scrollTop += top + rRect.height - list.clientHeight;
+  };
+
+  // Settles the keyboard's row after the rows changed under it (a filter
+  // pass, a rebuild). A row that is no longer on screen cannot keep it:
+  // Enter used to take a row the search had just hidden. Then, with
+  // highlightFirstMatch and a query, a list left without one gets it on its
+  // first match — not while load() is out, when the rows still answer the
+  // query before. Whatever is left is what aria-activedescendant names.
+  Kselect.prototype._settleFocus = function () {
+    if (!this._open) return;
+    let li = this._optionsList.querySelector('.ks-option-focused');
+    if (li && !this._isReachable(li)) {
+      li.classList.remove('ks-option-focused');
+      li = null;
+    }
+    if (!li && this.options.highlightFirstMatch && (this._searchQuery || '').trim() && !this._loading) {
+      li = this._firstMatch();
+      if (li) {
+        // From the top, so a group's heading above the match shows too.
+        this._optionsList.scrollTop = 0;
+        li.classList.add('ks-option-focused');
+        this._keepInView(li);
+      }
+    }
+    const id = li ? li.getAttribute('id') : null;
+    if ((this._control.getAttribute('aria-activedescendant') || null) !== id ||
+        (this._searchInput.getAttribute('aria-activedescendant') || null) !== id) {
+      this._setActiveDescendant(id);
+    }
+  };
+
+  // Takes the keyboard off whatever row has it.
+  Kselect.prototype._clearFocus = function () {
+    const li = this._optionsList.querySelector('.ks-option-focused');
+    if (li) li.classList.remove('ks-option-focused');
+    this._setActiveDescendant(null);
+  };
+
+  // Which row the keyboard is on, in terms that outlive a rebuild of the
+  // list: the <option> (and its value, for a host that swaps in a new
+  // element with the same value), the optgroup of a group's select-all, or
+  // which of the two special rows. Also the list's scroll offset, and
+  // whether the row was in view.
+  Kselect.prototype._markFocus = function () {
+    const list = this._optionsList;
+    const mark = { scrollTop: list.scrollTop, row: null };
+    const li = list.querySelector('.ks-option-focused');
+    if (!li) return mark;
+    const lRect = list.getBoundingClientRect();
+    const rRect = li.getBoundingClientRect();
+    mark.inView = rRect.bottom > lRect.top && rRect.top < lRect.bottom;
+    if (li === this._createEl) mark.row = { create: true };
+    else if (li.classList.contains('ks-select-all')) mark.row = { selectAll: true };
+    else if (li.classList.contains('ks-group-select-all')) mark.row = { optgroup: li._ksOptgroup };
+    else mark.row = { option: li._kselectOption || null, value: li.getAttribute('data-value') };
+    return mark;
+  };
+
+  // Puts the keyboard back on the row _markFocus noted, in the rebuilt
+  // list, if it is still there. Only the class: the filter pass that
+  // follows decides whether the row is on screen (_settleFocus).
+  Kselect.prototype._restoreFocus = function (mark) {
+    const list = this._optionsList;
+    const row = mark && mark.row;
+    if (list.scrollTop !== mark.scrollTop) list.scrollTop = mark.scrollTop;
+    if (!row) return null;
+    const stale = list.querySelector('.ks-option-focused');
+    let li = null;
+    if (row.create) {
+      li = this._createEl || null;
+    } else if (row.selectAll) {
+      li = this._selectAllEl;
+    } else if (row.optgroup) {
+      const all = list.querySelectorAll('.ks-group-select-all');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i]._ksOptgroup === row.optgroup) { li = all[i]; break; }
+      }
+    } else {
+      const lis = (this._itemMap && row.value !== null && this._itemMap[row.value]) || [];
+      for (let i = 0; i < lis.length; i++) {
+        if (lis[i]._kselectOption === row.option) { li = lis[i]; break; }
+      }
+      if (!li) li = lis[0] || null;
+    }
+    if (stale && stale !== li) stale.classList.remove('ks-option-focused');
+    if (li && !li.classList.contains('ks-option-disabled')) li.classList.add('ks-option-focused');
+    return li;
+  };
+
   Kselect.prototype._moveFocus = function (dir) {
     // An option is "navigable" if it is enabled and not filtered out by
     // search. Walking the DOM for offsetParent is the simplest correct check
@@ -1639,7 +1881,9 @@
     // option that is hidden only because its group is collapsed is navigable
     // too (1.11.1): the group header is no longer a button a keyboard can
     // reach, so the arrow keys open the group instead.
-    const all = this._dropdown.querySelectorAll('.ks-option:not(.ks-option-disabled), .ks-group-select-all');
+    // Through the listbox, not the dropdown: the <ul> is in the phone sheet
+    // while that is open, and the keys work there too (1.14.0).
+    const all = this._optionsList.querySelectorAll('.ks-option:not(.ks-option-disabled), .ks-group-select-all');
     let items = [];
     for (let i = 0; i < all.length; i++) {
       if (all[i].offsetParent !== null) { items.push(all[i]); continue; }
@@ -1647,7 +1891,7 @@
       if (group && group.offsetParent !== null && !all[i].classList.contains('ks-hidden')) items.push(all[i]);
     }
     if (!items.length) return;
-    const focused = this._dropdown.querySelector('.ks-option-focused');
+    const focused = this._optionsList.querySelector('.ks-option-focused');
     let idx = focused ? items.indexOf(focused) : -1;
     if (focused) focused.classList.remove('ks-option-focused');
     // If the previously-focused option is no longer navigable (e.g. a group
@@ -1664,10 +1908,7 @@
     items[idx].scrollIntoView({ block: 'nearest' });
     // Update aria-activedescendant so screen readers announce the focused option
     const itemId = items[idx].getAttribute('id');
-    if (itemId) {
-      this._control.setAttribute('aria-activedescendant', itemId);
-      this._searchInput.setAttribute('aria-activedescendant', itemId);
-    }
+    if (itemId) this._setActiveDescendant(itemId);
   };
 
   // ─── Reveal the current selection on open ────────────────────────────────────
@@ -1735,14 +1976,11 @@
   // _moveFocus itself is unchanged and picks up from this row via indexOf.
   Kselect.prototype._seedFocus = function (li) {
     if (!li || li.classList.contains('ks-option-disabled')) return;
-    const prev = this._dropdown.querySelector('.ks-option-focused');
+    const prev = this._optionsList.querySelector('.ks-option-focused');
     if (prev && prev !== li) prev.classList.remove('ks-option-focused');
     li.classList.add('ks-option-focused');
     const itemId = li.getAttribute('id');
-    if (itemId) {
-      this._control.setAttribute('aria-activedescendant', itemId);
-      this._searchInput.setAttribute('aria-activedescendant', itemId);
-    }
+    if (itemId) this._setActiveDescendant(itemId);
   };
 
   // ─── Mobile modal ────────────────────────────────────────────────────────────
@@ -1804,7 +2042,9 @@
 
     // Start the sheet's list at the current selection. The options <ul> now
     // lives inside _mobileOptionsWrap, which is the sheet's scroller. No
-    // keyboard focus is seeded here — the sheet has no arrow-key navigation.
+    // keyboard focus is seeded here: the sheet is opened by a tap far more
+    // often than by a key, and a tap wants no row marked. The arrow keys
+    // start from the top.
     this._revealSelection(this._optionsList);
 
     // Bind search
@@ -2169,11 +2409,18 @@
     this._typeBuffer = '';
     this._wrapper.classList.remove('ks-open');
     this._control.setAttribute('aria-expanded', 'false');
-    this._control.removeAttribute('aria-activedescendant');
-    this._searchInput.removeAttribute('aria-activedescendant');
+    this._setActiveDescendant(null);
 
     if (this._mobileOverlay && this._mobileOverlay.classList.contains('ks-mobile-overlay-open')) {
+      // Focus inside the sheet (its search box, its close button) would be
+      // dropped on <body> as the sheet hides. It goes back to the control,
+      // as it does from the dropdown below — after the page behind is
+      // unpinned and back at its scroll position, and without scrolling it.
+      const inSheet = this._mobileOverlay.contains(rootOf(this.select).activeElement || document.activeElement);
       this._closeMobileModal();
+      if (inSheet) {
+        try { this._control.focus({ preventScroll: true }); } catch (err) { this._control.focus(); }
+      }
     } else {
       // If focus is on the search input (or anywhere in the dropdown), hiding
       // it would drop focus to <body> and kill keyboard interaction — e.g.
@@ -2219,7 +2466,7 @@
       this._mobileSearchInput.value = '';
     }
     // Remove focus highlights
-    const focused = this._dropdown.querySelector('.ks-option-focused');
+    const focused = this._optionsList.querySelector('.ks-option-focused');
     if (focused) focused.classList.remove('ks-option-focused');
 
     this._dispatch('kselect:close');
@@ -2795,6 +3042,7 @@
       this._setNoResults(count === 0 && !offerCreate);
       this._updateSelectAllState();
       this._announceResults(count, offerCreate);
+      this._settleFocus();
       return;
     }
 
@@ -2861,12 +3109,27 @@
     } else {
       this._liveRegion.textContent = '';
     }
+
+    // Last, so a screen reader is given the count before the row: the
+    // keyboard's row may have been filtered away, or (highlightFirstMatch)
+    // be due on the first match.
+    this._settleFocus();
   };
 
-  // Both "no results" lines, the dropdown's and the mobile sheet's.
+  // Both "no results" lines, the dropdown's and the mobile sheet's. Never
+  // while a search is out (load(), or the host's own — setLoading): the
+  // loading line stands in their place until there is an answer to go by.
   Kselect.prototype._setNoResults = function (show) {
+    if (this._loading || this._hostLoading) show = false;
     this._noResults.style.display = show ? '' : 'none';
     this._mobileNoResults.style.display = show ? '' : 'none';
+  };
+
+  // How many real options the list offers now: a remote answer's rows, or
+  // the select's own that the filter left.
+  Kselect.prototype._offeredCount = function () {
+    if (this._remote) return this._remote.options.length;
+    return this._optionsList.querySelectorAll('.ks-option:not(.ks-select-all):not(.ks-create):not(.ks-hidden)').length;
   };
 
   // "3 results" in the page's language: resultsText as a function(n) for a
@@ -2891,9 +3154,13 @@
       msg = count === 0
         ? fillText(this.options.createOnlyText, { query: query })
         : fillText(this.options.resultsCreateText, { results: this._resultsText(count), query: query });
+    } else if (count === 0) {
+      // Nothing to offer yet is not "no results" while a search is out.
+      msg = (this._loading || this._hostLoading) ? this.options.loadingText : this.options.noResultsText;
     } else {
-      msg = count === 0 ? this.options.noResultsText : this._resultsText(count);
+      msg = this._resultsText(count);
     }
+    if (this._sameIsSilent && this._liveRegion.textContent === msg) return;
     this._liveRegion.textContent = msg;
   };
 
@@ -2938,8 +3205,9 @@
   //
   // It is shown while a create is pending, whatever the query (so the user
   // sees it working); otherwise for a non-empty query that no offered row
-  // matches, and never while load() is pending — it would flicker in and out
-  // between keystrokes, and the answer may well contain the query.
+  // matches, and never while a search is out (load(), or the host's own —
+  // setLoading) — it would flicker in and out between keystrokes, and the
+  // answer may well contain the query.
   Kselect.prototype._updateCreate = function () {
     const row = this._createEl;
     if (!row || !this._optionsList) return false;
@@ -2959,7 +3227,7 @@
 
     const rows = list.querySelectorAll('.ks-option:not(.ks-select-all):not(.ks-create):not(.ks-hidden)');
     let show = !!pending;
-    if (!pending && query && !this._loading) {
+    if (!pending && query && !this._loading && !this._hostLoading) {
       show = true;
       for (let i = 0; i < rows.length; i++) {
         if (!rows[i]._kselectOption) continue;
@@ -2988,8 +3256,7 @@
     // A hidden row cannot stay the active descendant.
     if (!show && wasShown && row.classList.contains('ks-option-focused')) {
       row.classList.remove('ks-option-focused');
-      this._control.removeAttribute('aria-activedescendant');
-      this._searchInput.removeAttribute('aria-activedescendant');
+      this._setActiveDescendant(null);
     }
     return show && !pending && !atLimit;
   };
@@ -3005,14 +3272,7 @@
     // The search box may be ahead of the list (its filter is debounced): act
     // on what is typed, not on the query of a moment ago. With load() that
     // means asking the server first; the row returns with the answer.
-    const input = this._isSheetOpen() ? this._mobileSearchInput : this._searchInput;
-    if (input && input.value !== (this._searchQuery || '')) {
-      if (this._debouncedFilter) this._debouncedFilter.cancel();
-      if (this._debouncedMobileFilter) this._debouncedMobileFilter.cancel();
-      this._wrapper.classList.toggle('ks-searching', input.value.length > 0);
-      this._applySearch(input.value);
-      if (row.classList.contains('ks-hidden') || this._loading) return;
-    }
+    if (this._flushSearch() && (row.classList.contains('ks-hidden') || this._loading)) return;
     const query = (this._searchQuery || '').trim();
     if (!query) return;
     this._hideCreateError();
@@ -3254,15 +3514,28 @@
   // shorter — and every query without `load` — filters the select's own
   // options locally, as kselect always has.
   Kselect.prototype._applySearch = function (value) {
+    const changed = value !== (this._searchQuery || '');
     this._searchQuery = value;
     // A failed create's message belongs to the query it was for.
     this._hideCreateError();
+    // highlightFirstMatch: a new query starts over. Whatever row the
+    // keyboard was on answered the query before; the first match of this
+    // one takes its place — below for a local filter, and when the answer
+    // is rendered for load(), so Enter takes nothing stale in between.
+    const restart = changed && this.options.highlightFirstMatch && this._open;
+    if (restart) this._clearFocus();
     const q = value.trim();
     if (typeof this.options.load === 'function' && q && q.length >= this.options.loadMinChars) {
       this._startLoad(q);
+      // The answer to this query is already on screen (only spaces changed).
+      if (!this._loading) this._settleFocus();
     } else {
       this._endRemote();
       this._filterOptions(value);
+      // The box was emptied: back to how the list opened, at the selection.
+      if (restart && !q && !this._isSheetOpen()) {
+        this._seedFocus(this._revealSelection(this._optionsList));
+      }
     }
   };
 
@@ -3296,8 +3569,9 @@
       self._syncFromSelect();
       // The rows aria-activedescendant pointed at were just replaced, and a
       // new answer reads from its first row, whatever the old list's scroll.
-      self._control.removeAttribute('aria-activedescendant');
-      self._searchInput.removeAttribute('aria-activedescendant');
+      // (With highlightFirstMatch that row is then given the keyboard, by
+      // the filter pass.)
+      self._setActiveDescendant(null);
       self._optionsList.scrollTop = 0;
       self._filterOptions(self._searchQuery);
     }).catch(function (err) {
@@ -3321,13 +3595,20 @@
     }
   };
 
-  // Loading state on the wrapper, the dropdown and the mobile sheet (the
-  // latter two may live in <body>): .ks-loading shows the loadingText line,
-  // aria-busy marks both listboxes, and no-results stays hidden until the
-  // server has actually answered.
+  // load() is out, or back. (The host's own search says so through the
+  // public setLoading(); the two are kept apart, and either shows the line.)
   Kselect.prototype._setLoading = function (on) {
     this._loading = on;
-    const self = this;
+    this._renderLoading();
+  };
+
+  // Loading state on the wrapper, the dropdown and the mobile sheet (the
+  // latter two may live in <body>): .ks-loading shows the loadingText line,
+  // aria-busy marks the listbox, and no-results stays hidden until there is
+  // an answer.
+  Kselect.prototype._renderLoading = function () {
+    const on = !!(this._loading || this._hostLoading);
+    if (on) this._ensureLoadingText();
     [this._wrapper, this._dropdown, this._mobileOverlay].forEach(function (el) {
       el.classList.toggle('ks-loading', on);
     });
@@ -3335,9 +3616,22 @@
     // desktop and in the sheet.
     if (on) this._optionsList.setAttribute('aria-busy', 'true');
     else this._optionsList.removeAttribute('aria-busy');
-    if (on) self._setNoResults(false);
+    if (on) this._setNoResults(false);
     // No create row while the answer is pending; it comes back with it.
     this._updateCreate();
+  };
+
+  // The two loadingText lines — before the listbox in the dropdown, after
+  // the no-results line in the sheet — for a select built without `load`
+  // whose host has just said it is searching.
+  Kselect.prototype._ensureLoadingText = function () {
+    if (this._hasLoadingText) return;
+    this._hasLoadingText = true;
+    const line = document.createElement('div');
+    line.className = 'ks-loading-text';
+    line.textContent = this.options.loadingText;
+    this._dropdown.insertBefore(line, this._limitNotice.nextSibling);
+    this._mobileOptionsWrap.insertBefore(line.cloneNode(true), this._mobileNoResults.nextSibling);
   };
 
   // Back to the select's own options: cancels a pending request and, if a
@@ -3634,18 +3928,67 @@
     }
   };
 
+  // For a host that searches its server itself — it listens for `input` on
+  // the search boxes, swaps the select's options for the answer and calls
+  // refresh() — rather than through `load`. setLoading(true) while its
+  // search is out: the list reads loadingText where the no-results line
+  // would be (a list the typed words leave empty is not known to be empty
+  // yet), the listbox is aria-busy, and the create row waits for the answer.
+  // setLoading(false) when the answer is in (or given up on): no-results
+  // shows again if that is what is left. The host owns the state: it is not
+  // reset by close() and does not touch a load() of kselect's own.
+  Kselect.prototype.setLoading = function (on) {
+    if (this._nativeMode || this._destroyed) return;
+    on = !!on;
+    if (!!this._hostLoading === on) return;
+    this._hostLoading = on;
+    this._renderLoading();
+    // What the list says now that the answer to "is it empty?" changed: the
+    // no-results line, and — only when there is nothing to offer, so a count
+    // already announced is not repeated — the live region.
+    const count = this._offeredCount();
+    const offerCreate = this._updateCreate();
+    this._setNoResults(count === 0 && !offerCreate);
+    if (this._open && (count === 0 || offerCreate) && (this._searchQuery || '').trim()) {
+      this._announceResults(count, offerCreate);
+    }
+    this._settleFocus();
+  };
+
   Kselect.prototype.refresh = function () {
     if (this._nativeMode) return; // nothing to rebuild — native picker reads <select> live
+    // The rebuild makes every row anew. An open list keeps its place through
+    // it — the row the keyboard is on and the scroll offset — so a host that
+    // swaps the options under a search, or an autoSync pass for something as
+    // small as a class on the <select>, does not send the arrow keys back to
+    // the top (or leave Enter with nothing to take).
+    const mark = this._open ? this._markFocus() : null;
     this._buildOptionsList();
     this._syncFromSelect();
     this._syncDisabledFromSelect();
     this._syncWrapperClasses();
     this._syncAria();
+    this._afterRebuild(mark);
+  };
+
+  // The second half of a rebuild that follows the <select> (refresh(),
+  // kselect:sync): the search filter again, and the keyboard's row.
+  Kselect.prototype._afterRebuild = function (mark) {
+    const li = mark && this._open ? this._restoreFocus(mark) : null;
     // _buildOptionsList recreates every <li>, wiping the ks-hidden classes that
     // represent the active search filter. If a query is in flight (typically
     // because refresh() was called mid-search by a host framework reacting to
     // change events), re-apply it so the user's filter survives the rebuild.
+    // The pass ends in _settleFocus: the restored row if it is still on
+    // screen, else (highlightFirstMatch) the first match of the new rows.
+    // A rebuild is not a new search: a count that has not changed is not
+    // announced again (a host's swap can mean three passes in a row).
+    this._sameIsSilent = true;
     if (this._searchQuery) this._filterOptions(this._searchQuery);
+    else this._settleFocus();
+    this._sameIsSilent = false;
+    // The rows may have moved under a row that was in view.
+    if (li && mark.inView && li.classList.contains('ks-option-focused')) this._keepInView(li);
   };
 
   // ─── Internal helpers ────────────────────────────────────────────────────────

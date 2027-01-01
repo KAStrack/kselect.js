@@ -240,3 +240,56 @@ bindOutput('swedish-demo', 'swedish-demo-output', ksSwedish);
 // ── dropdownWidth: the same narrow select, list as wide as its box vs as its options ──
 Kselect.init('#width-control-demo');
 Kselect.init('#width-content-demo', { dropdownWidth: 'content' });
+
+// ── typeToSearch + highlightFirstMatch: two boxes that search a (pretend) server ──
+(function () {
+  function later(answer) {
+    return new Promise(function (resolve) { setTimeout(function () { resolve(answer()); }, 350); });
+  }
+
+  // From: the server answers with the addresses that match, then the address
+  // the words typed would be at the account's domain, if that is not one already.
+  const mine = ['hello@example.org', 'amazon@example.org', 'billing@example.org'];
+  function loadFrom(query) {
+    const q = query.toLowerCase();
+    return later(function () {
+      const rows = mine.filter(function (a) { return a.indexOf(q) !== -1; })
+        .map(function (a) { return { value: a, label: a }; });
+      const local = q.split('@')[0].replace(/[^a-z0-9._+-]/g, '');
+      const address = local + '@example.org';
+      if (local && mine.indexOf(address) === -1) rows.push({ value: address, label: address, detail: 'new address' });
+      return rows;
+    });
+  }
+  window.ksFrom = Kselect.init('#from-demo', { load: loadFrom, typeToSearch: true, highlightFirstMatch: true })[0];
+  bindOutput('from-demo', 'from-demo-output', window.ksFrom);
+
+  // People: far more than the <select> holds. The server matches on the name
+  // or the team, names that start with the query first, eight at most.
+  const people = [
+    ['p1', 'Ada Smith', 'Accounts'], ['p2', 'Jon Jones', 'Sales'], ['p3', 'Mina Okafor', 'Design'],
+    ['p4', 'Ana Lima', 'Design'], ['p5', 'Andrew Park', 'Engineering'], ['p6', 'Anika Rao', 'Sales'],
+    ['p7', 'Ben Carter', 'Engineering'], ['p8', 'Bianca Rossi', 'Accounts'], ['p9', 'Chen Wei', 'Engineering'],
+    ['p10', 'Dana Novak', 'Support'], ['p11', 'Diego Fernandez', 'Sales'], ['p12', 'Elan Cohen', 'Support'],
+    ['p13', 'Fatima Hassan', 'Accounts'], ['p14', 'Hannah Berg', 'Design'], ['p15', 'Ivan Petrov', 'Engineering'],
+    ['p16', 'Joanna Kowalski', 'Support'], ['p17', 'Kofi Mensah', 'Sales'], ['p18', 'Leanne Turner', 'Accounts'],
+    ['p19', 'Marco Bianchi', 'Engineering'], ['p20', 'Nadia Rahman', 'Design'], ['p21', 'Oscar Lund', 'Support'],
+    ['p22', 'Priya Nair', 'Engineering'], ['p23', 'Sandra Alves', 'Sales'], ['p24', 'Yann Dupont', 'Accounts'],
+  ];
+  function loadPeople(query) {
+    const q = query.toLowerCase();
+    return later(function () {
+      const hits = people.filter(function (p) { return (p[1] + ' ' + p[2]).toLowerCase().indexOf(q) !== -1; });
+      const first = hits.filter(function (p) { return p[1].toLowerCase().indexOf(q) === 0; });
+      const rest = hits.filter(function (p) { return p[1].toLowerCase().indexOf(q) !== 0; });
+      return first.concat(rest).slice(0, 8).map(function (p) { return { value: p[0], label: p[1], detail: p[2] }; });
+    });
+  }
+  window.ksPeople = Kselect.init('#people-demo', { load: loadPeople, typeToSearch: true, highlightFirstMatch: true })[0];
+  // The value is an id; show who it is.
+  const peopleOut = document.getElementById('people-demo-output');
+  document.getElementById('people-demo').addEventListener('kselect:change', function (e) {
+    const names = Array.prototype.map.call(e.target.selectedOptions, function (o) { return o.text; });
+    peopleOut.textContent = names.length ? names.join(', ') : '—';
+  });
+})();
